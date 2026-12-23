@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private display profile readable and writable only by the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name from Google Sign-In."
+        },
+        "photo": {
+          "type": "string",
+          "description": "Optional Google profile photo URL."
+        },
+        "lastLogin": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last sign-in timestamp written via FieldValue.serverTimestamp()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["uid", "name", "lastLogin", "createdAt"]
+    },
+    "Room": {
+      "title": "Room",
+      "description": "Live audio or video room header metadata with denormalized occupiedCount and like count.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Room display title."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room host."
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the room host."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["LIVE"],
+          "description": "Room lifecycle state."
+        },
+        "video": {
+          "type": "boolean",
+          "description": "True for video rooms, false for audio-only rooms."
+        },
+        "seatCount": {
+          "type": "integer",
+          "description": "Active speaker seat capacity (clamped between 2 and 12)."
+        },
+        "occupiedCount": {
+          "type": "integer",
+          "description": "Denormalized count of occupied seats in the seats subcollection."
+        },
+        "likes": {
+          "type": "integer",
+          "description": "Total real-time room likes incremented via FieldValue.increment(1)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Room creation timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "title",
+        "hostUid",
+        "hostName",
+        "status",
+        "video",
+        "seatCount",
+        "occupiedCount",
+        "likes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Seat": {
+      "title": "Seat",
+      "description": "Individual speaker seat document in a room's seats subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the seated speaker."
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Denormalized host UID matching the parent room for local rule evaluation."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the seated speaker."
+        },
+        "photo": {
+          "type": "string",
+          "description": "Optional speaker avatar photo URL."
+        },
+        "agoraUid": {
+          "type": "integer",
+          "description": "Agora RTC numeric UID for this speaker session."
+        },
+        "seatIndex": {
+          "type": "integer",
+          "description": "Zero-based seat slot matching the document ID ('0'..'11')."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when the speaker claimed this seat via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["uid", "hostUid", "name", "agoraUid", "seatIndex", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile accessible only to the owning user."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Live audio and video room metadata."
+    },
+    "/rooms/{roomId}/seats/{seatId}": {
+      "schema": { "$ref": "#/entities/Seat" },
+      "description": "Individual speaker seats indexed by '0'..'11' under each live room."
+    }
+  }
+}

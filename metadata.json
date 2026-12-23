@@ -1,0 +1,6 @@
+{
+  "name": "Bharat Live Pro",
+  "description": "Real-time audio and video social rooms with Google Sign-In, dynamic seat management, host moderation, and live likes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

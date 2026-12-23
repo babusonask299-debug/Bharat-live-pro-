@@ -1,0 +1,179 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSeatId(seatId) {
+      return seatId is string && seatId.matches('^([0-9]|1[0-1])$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function parentRoom(roomId) {
+      return get(/databases/$(database)/documents/rooms/$(roomId)).data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('photo' in data) || (data.photo is string && data.photo.size() <= 500)) &&
+        isValidTimestamp(data.lastLogin) &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidRoom(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+        data.status == 'LIVE' &&
+        data.video is bool &&
+        data.seatCount is int && data.seatCount >= 2 && data.seatCount <= 12 &&
+        data.occupiedCount is int && data.occupiedCount >= 0 && data.occupiedCount <= data.seatCount &&
+        data.likes is int && data.likes >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSeat(data, seatId) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('photo' in data) || (data.photo is string && data.photo.size() <= 500)) &&
+        data.agoraUid is int && data.agoraUid > 0 &&
+        data.seatIndex is int && data.seatIndex >= 0 && data.seatIndex <= 11 &&
+        seatId == string(data.seatIndex) &&
+        isValidTimestamp(data.joinedAt);
+    }
+
+    // Strict owner-only access on user profiles (read and write)
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list: if isSignedIn() && request.auth.uid == uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        incoming().uid == uid &&
+        incoming().keys().hasAll(['uid', 'name', 'lastLogin', 'createdAt']) &&
+        incoming().keys().hasOnly(['uid', 'name', 'photo', 'lastLogin', 'createdAt']) &&
+        isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        isValidUserProfile(incoming()) &&
+        request.auth.uid == uid &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photo', 'lastLogin']);
+
+      allow delete: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn() && existing().status == 'LIVE';
+
+      allow create: if isSignedIn() &&
+        isValidId(roomId) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().status == 'LIVE' &&
+        incoming().likes == 0 &&
+        incoming().occupiedCount == 0 &&
+        incoming().keys().hasAll([
+          'title', 'hostUid', 'hostName', 'status', 'video',
+          'seatCount', 'occupiedCount', 'likes', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'title', 'hostUid', 'hostName', 'status', 'video',
+          'seatCount', 'occupiedCount', 'likes', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidRoom(incoming());
+
+      allow update: if isSignedIn() &&
+        isValidId(roomId) &&
+        isValidRoom(incoming()) &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().video == existing().video &&
+        incoming().status == existing().status &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          // Action 1: Host updates room title, seat capacity, occupiedCount, or likes
+          (
+            existing().hostUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'seatCount', 'occupiedCount', 'likes', 'updatedAt'])
+          ) ||
+          // Action 2: Participant adjusts occupiedCount by at most 1 when claiming/moving/leaving their own seat
+          (
+            incoming().occupiedCount >= existing().occupiedCount - 1 &&
+            incoming().occupiedCount <= existing().occupiedCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['occupiedCount', 'updatedAt'])
+          ) ||
+          // Action 3: Authenticated participant increments likes by exactly 1
+          (
+            incoming().likes == existing().likes + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() &&
+        isValidId(roomId) &&
+        existing().hostUid == request.auth.uid;
+
+      // Normalized seats subcollection: users can only claim/modify/leave their own seat;
+      // the denormalized hostUid can also remove any speaker from the stage.
+      match /seats/{seatId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidSeatId(seatId);
+        allow list: if isSignedIn() && isValidId(roomId);
+
+        allow create: if isSignedIn() &&
+          isValidId(roomId) &&
+          isValidSeatId(seatId) &&
+          incoming().uid == request.auth.uid &&
+          incoming().keys().hasAll(['uid', 'hostUid', 'name', 'agoraUid', 'seatIndex', 'joinedAt']) &&
+          incoming().keys().hasOnly(['uid', 'hostUid', 'name', 'photo', 'agoraUid', 'seatIndex', 'joinedAt']) &&
+          isValidSeat(incoming(), seatId) &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+          incoming().hostUid == parentRoom(roomId).hostUid &&
+          incoming().seatIndex < parentRoom(roomId).seatCount;
+
+        allow update: if isSignedIn() &&
+          isValidId(roomId) &&
+          isValidSeatId(seatId) &&
+          isValidSeat(incoming(), seatId) &&
+          existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().hostUid == existing().hostUid &&
+          incoming().seatIndex == existing().seatIndex &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photo', 'agoraUid', 'joinedAt']);
+
+        allow delete: if isSignedIn() &&
+          isValidId(roomId) &&
+          isValidSeatId(seatId) &&
+          (existing().uid == request.auth.uid || existing().hostUid == request.auth.uid);
+      }
+    }
+  }
+}
